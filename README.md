@@ -1,3 +1,3 @@
-# HyperNetcontrol
+# HyperNetcontrol v2.1-test
 
-Experimental LSPosed replacement for HyperOS application network controls. Target: warsaw / HyperOS 4. Existing vendor roaming and background policies are not replaced. Do not use as a production firewall until tested on device.
+Settings-first experimental LSPosed module for HyperOS. Scope: com.android.settings and com.miui.securitycenter. Settings redirects the known NetworkAssistant intents to the module's independent Activity. SecurityCenter is only used for guarded, nonce-authorized per-app migration. Root is required for the separate firewall backend and usage-access grant. System and shared UIDs are not supported. No global takeover or real-device validation yet. Build using bash build.sh with an Android SDK. Test signing key is generated per build. If replacing an earlier build, clear the module's blocks before removing it; signature differs. Do not treat this as a production firewall. The partial-transport backend assumes conventional interface names, and VPN/alternate routing is not covered. Existing vendor roaming and background policies are not intentionally changed.

@@ -11,9 +11,22 @@ import java.util.concurrent.TimeUnit;
 public final class Rules extends ContentProvider {
  static final String CHAIN="HNC_APP_NET";
  static final Object LOCK=new Object();
+ static final Map<String,Request> REQUESTS=new HashMap<>();
+ static final class Request {
+  final String pkg;final int uid;final long expires=SystemClock.elapsedRealtime()+90000;
+  boolean claimed,done;String error;Request(String p,int u){pkg=p;uid=u;}
+ }
+ static SharedPreferences ownership(Context c){return c.createDeviceProtectedStorageContext().getSharedPreferences("ownership_v21",0);}
+ static boolean owns(Context c,String p,int u){return ownership(c).getBoolean(key(p,u),false);}
+ static String request(String p,int u){
+  synchronized(REQUESTS){REQUESTS.values().removeIf(r->r.expires<SystemClock.elapsedRealtime());String t=UUID.randomUUID().toString();REQUESTS.put(t,new Request(p,u));return t;}
+ }
+ static Request status(String t){synchronized(REQUESTS){return REQUESTS.get(t);}}
+ static void forget(String t){synchronized(REQUESTS){REQUESTS.remove(t);}}
+ 
  static SharedPreferences prefs(Context c){return c.createDeviceProtectedStorageContext().getSharedPreferences("rules",0);}
  static boolean eligible(Context c,String p,int uid){
-  if(p==null||!p.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*")||uid<10000||uid>19999)return false;
+  if(p==null||"local.hypernet.control".equals(p)||"com.miui.securitycenter".equals(p)||!p.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*")||uid<10000||uid>19999)return false;
   try {String[] a=c.getPackageManager().getPackagesForUid(uid);return a!=null&&a.length==1&&p.equals(a[0])&&c.getPackageManager().getApplicationInfo(p,0).uid==uid;}catch(Exception e){return false;}
  }
  static String key(String p,int uid){return uid+":"+p;}
@@ -74,12 +87,28 @@ public final class Rules extends ContentProvider {
  @Override public Bundle call(String method,String arg,Bundle b){
   Bundle out=new Bundle();
   try{
-   Context c=getContext();if(!"rules".equals(method)||b==null)throw new IllegalArgumentException("invalid request");
-   int caller=Binder.getCallingUid();
-   String[] pkgs=c.getPackageManager().getPackagesForUid(caller);
-   if(caller!=android.os.Process.myUid()&&(pkgs==null||!Arrays.asList(pkgs).contains("com.miui.securitycenter")))throw new SecurityException("caller denied");
-   long token=Binder.clearCallingIdentity();
-   try{out.putInt("mask",update(c,arg,b.getInt("uid",-1),b.getInt("desired",-1)));}finally{Binder.restoreCallingIdentity(token);}
+   Context c=getContext();if(b==null)throw new IllegalArgumentException("invalid request");
+   int caller=Binder.getCallingUid();String[] pkgs=c.getPackageManager().getPackagesForUid(caller);
+   if(pkgs==null||!Arrays.asList(pkgs).contains("com.miui.securitycenter"))throw new SecurityException("caller denied");
+   String t=b.getString("token");int uid=b.getInt("uid",-1);
+   long identity=Binder.clearCallingIdentity();
+   try{
+    if(!eligible(c,arg,uid))throw new SecurityException("invalid app");
+    Request r;
+    synchronized(REQUESTS){
+     r=REQUESTS.get(t);
+     if(r==null||r.expires<SystemClock.elapsedRealtime()||r.done||r.uid!=uid||!r.pkg.equals(arg))throw new SecurityException("invalid migration request");
+     if("claim".equals(method)){if(r.claimed)throw new SecurityException("already claimed");r.claimed=true;out.putBoolean("ok",true);return out;}
+     if(!r.claimed)throw new SecurityException("unclaimed request");
+    }
+    if("rules".equals(method))out.putInt("mask",update(c,arg,uid,b.getInt("desired",-1)));
+    else if("finish".equals(method)){
+     String error=b.getString("migration_error");
+     if(error==null&&!ownership(c).edit().putBoolean(key(arg,uid),true).commit())error="接管状态保存失败";
+     synchronized(REQUESTS){r.error=error;r.done=true;}
+     out.putBoolean("ok",error==null);
+    }else throw new IllegalArgumentException("invalid request");
+   }finally{Binder.restoreCallingIdentity(identity);}
   }catch(Exception e){out.putString("error",e.toString());}
   return out;
  }
