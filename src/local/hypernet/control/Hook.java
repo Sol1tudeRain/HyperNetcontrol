@@ -75,7 +75,7 @@ public final class Hook implements IXposedHookLoadPackage {
   Bundle b=new Bundle();b.putInt("uid",a.uid);b.putInt("desired",mask);Bundle r=c.getContentResolver().call(URI,"rules",a.packageName,b);
   if(r==null||r.getString("error")!=null)throw new IOException(r==null?"模块服务未连接":r.getString("error"));int m=r.getInt("mask",-1);if(m<0||m>3)throw new IOException("invalid response");return m;
  }
- static boolean restrict(Object r){if(!(r instanceof Enum))throw new IllegalStateException("unknown vendor rule");return "Restrict".equals(((Enum<?>)r).name());}
+ static boolean restrict(Object r){if(r==null)return false;if(!(r instanceof Enum))throw new IllegalStateException("unknown vendor rule");return "Restrict".equals(((Enum<?>)r).name());}
  static int vendorMask(Context c,String pkg)throws Exception{
   CountDownLatch latch=new CountDownLatch(1);IBinder[] raw=new IBinder[1];
   ServiceConnection conn=new ServiceConnection(){public void onServiceConnected(ComponentName n,IBinder b){raw[0]=b;latch.countDown();}public void onServiceDisconnected(ComponentName n){}public void onNullBinding(ComponentName n){latch.countDown();}};
@@ -133,8 +133,8 @@ public final class Hook implements IXposedHookLoadPackage {
   });log("detail "+app.packageName);
  }
  static String stats(Context c,int uid,int type,long start){
-  try{NetworkStatsManager n=c.getSystemService(NetworkStatsManager.class);long total=0;NetworkStats s=n.queryDetailsForUid(type,null,start,System.currentTimeMillis(),uid);
-   try{NetworkStats.Bucket b=new NetworkStats.Bucket();while(s.hasNextBucket())if(s.getNextBucket(b))total+=b.getRxBytes()+b.getTxBytes();}finally{s.close();}
+  try{NetworkStatsManager n=c.getSystemService(NetworkStatsManager.class);long total=0;android.app.usage.NetworkStats s=n.queryDetailsForUid(type,null,start,System.currentTimeMillis(),uid);
+   try{android.app.usage.NetworkStats.Bucket b=new android.app.usage.NetworkStats.Bucket();while(s.hasNextBucket())if(s.getNextBucket(b))total+=b.getRxBytes()+b.getTxBytes();}finally{s.close();}
    return android.text.format.Formatter.formatFileSize(c,total);
   }catch(Throwable t){return "暂不可读取";}
  }

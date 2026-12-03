@@ -18,7 +18,7 @@ public final class Rules extends ContentProvider {
  }
  static String key(String p,int uid){return uid+":"+p;}
  static String root(String cmd)throws Exception{
-  Process p=new ProcessBuilder("su","-c",cmd).redirectErrorStream(true).start();
+  java.lang.Process p=new ProcessBuilder("su","-c",cmd).redirectErrorStream(true).start();
   ByteArrayOutputStream b=new ByteArrayOutputStream();
   Thread t=new Thread(()->{try(InputStream in=p.getInputStream()){byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)if(b.size()<65536)b.write(buf,0,n);}catch(Exception ignored){}});
   t.setDaemon(true);t.start();
