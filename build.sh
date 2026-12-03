@@ -48,6 +48,9 @@ jar cf build/module.jar -C build/classes .
 "$TOOLS/aapt" package -f -M AndroidManifest.xml -I "$PLATFORM" -A assets -F build/unsigned.apk
 (cd build/dex && zip -q ../unsigned.apk classes.dex)
 "$TOOLS/zipalign" -f 4 build/unsigned.apk build/aligned.apk
-if [[ ! -f build/test.jks ]]; then keytool -genkeypair -keystore build/test.jks -storepass android -keypass android -alias test -dname "CN=HyperNetControl Test" -keyalg RSA -keysize 2048 -validity 10000; fi
-"$TOOLS/apksigner" sign --ks build/test.jks --ks-pass pass:android --key-pass pass:android --ks-key-alias test --out build/HyperNetcontrol-test.apk build/aligned.apk
-"$TOOLS/apksigner" verify --verbose build/HyperNetcontrol-test.apk
+# Signing key must be supplied privately; never create a new key each build.
+if [[ -n "${HNC_KEYSTORE:-}" && -n "${HNC_SIGNING_PASSWORD:-}" ]]; then
+ "$TOOLS/apksigner" sign --ks "$HNC_KEYSTORE" --ks-pass env:HNC_SIGNING_PASSWORD --key-pass env:HNC_SIGNING_PASSWORD --ks-key-alias hypernetcontrol --out build/HyperNetcontrol-test.apk build/aligned.apk
+ "$TOOLS/apksigner" verify --verbose --print-certs build/HyperNetcontrol-test.apk
+fi
+cp "$TOOLS/lib/apksigner.jar" build/apksigner.jar

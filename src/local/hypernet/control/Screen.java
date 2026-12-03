@@ -21,7 +21,7 @@ public final class Screen extends Activity {
  static final int BLUE=0xff0d84ff;
  String target;int generation;boolean binding,ready,night;int mask,confirmed,revision;ApplicationInfo app;
  int bg,card,fg,muted,line,off;
- LinearLayout body;TextView wlanUsage,mobileUsage;Toggle wifi,mobile;
+ LinearLayout body;TextView wlanUsage,mobileUsage;CompoundButton wifi,mobile;Context nativeTheme;Class<?> nativeSwitch;
  @Override public void onCreate(Bundle state){
   night=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
   setTheme(night?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
@@ -29,6 +29,7 @@ public final class Screen extends Activity {
   bg=night?0xff101010:0xfff5f5f5;card=night?0xff1c1c1e:0xffffffff;fg=night?0xfff4f4f4:0xff161616;muted=night?0xff99999f:0xff808087;line=night?0xff303034:0xffeeeeef;off=night?0xff454548:0xffd9d9dd;
   getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
   getWindow().getDecorView().setSystemUiVisibility(night?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+  prepareNativeTheme();
   target=getIntent().getStringExtra("target");if(target==null)showList();else showDetail(target);
  }
  int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -50,27 +51,51 @@ public final class Screen extends Activity {
  LinearLayout group(){LinearLayout v=column();v.setBackground(round(card,18));v.setClipToOutline(true);body.addView(v,new LinearLayout.LayoutParams(-1,-2));return v;}
  void divider(LinearLayout parent){View d=new View(this);d.setBackgroundColor(line);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(1));p.setMargins(dp(18),0,dp(18),0);parent.addView(d,p);}
  LinearLayout row(LinearLayout parent){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);r.setPadding(dp(18),0,dp(18),0);parent.addView(r,new LinearLayout.LayoutParams(-1,dp(64)));return r;}
- Toggle switchRow(LinearLayout parent,String label){
+ void prepareNativeTheme(){
+  // Only installed trusted OEM system packages, never downloaded or third-party code.
+  for(String pkg:new String[]{"com.android.settings","com.miui.securitycenter"})try{
+   ApplicationInfo ai=getPackageManager().getApplicationInfo(pkg,0);
+   if((ai.flags&ApplicationInfo.FLAG_SYSTEM)==0)continue;
+   if(getPackageManager().checkSignatures("android",pkg)!=PackageManager.SIGNATURE_MATCH){
+    String path=ai.sourceDir;
+    if(path==null||!(path.startsWith("/system/")||path.startsWith("/system_ext/")||path.startsWith("/product/")||path.startsWith("/vendor/")))continue;
+   }
+   Context remote=createPackageContext(pkg,Context.CONTEXT_INCLUDE_CODE|Context.CONTEXT_IGNORE_SECURITY);
+   Class<?> cls=Class.forName("miuix.slidingwidget.widget.SlidingButton",true,remote.getClassLoader());
+   if(!CompoundButton.class.isAssignableFrom(cls))continue;
+   int style=0;
+   for(String n:new String[]{night?"Theme.Dark.Settings":"Theme.Light.Settings",night?"Theme.Dark":"Theme.Light","Theme.DayNight","Theme.AppCompat.DayNight"}){
+    style=remote.getResources().getIdentifier(n,"style",pkg);if(style!=0)break;
+   }
+   if(style==0)style=ai.theme;if(style==0)continue;
+   Context themed=new ContextThemeWrapper(remote,style);
+   CompoundButton probe=(CompoundButton)cls.getConstructor(Context.class,android.util.AttributeSet.class).newInstance(themed,null);
+   probe.measure(View.MeasureSpec.makeMeasureSpec(dp(120),View.MeasureSpec.AT_MOST),View.MeasureSpec.makeMeasureSpec(dp(64),View.MeasureSpec.AT_MOST));
+   nativeTheme=themed;nativeSwitch=cls;
+   android.util.Log.i("HyperNetControl","Native MIUIX widgets: "+pkg+" style="+style);
+   return;
+  }catch(Throwable e){android.util.Log.w("HyperNetControl","MIUIX unavailable: "+pkg,e);}
+  android.util.Log.w("HyperNetControl","Using Android native switch fallback");
+ }
+ CompoundButton newSwitch(){
+  if(nativeSwitch!=null)try{
+   return (CompoundButton)nativeSwitch.getConstructor(Context.class,android.util.AttributeSet.class).newInstance(nativeTheme,null);
+  }catch(Throwable e){android.util.Log.w("HyperNetControl","Native switch creation failed",e);}
+  return new Switch(this);
+ }
+ void bindSwitch(CompoundButton b,CompoundButton.OnCheckedChangeListener l){
+  b.setOnCheckedChangeListener(l);
+  if(nativeSwitch!=null&&nativeSwitch.isInstance(b))try{
+   nativeSwitch.getMethod("setOnPerformCheckedChangeListener",CompoundButton.OnCheckedChangeListener.class).invoke(b,l);
+  }catch(Throwable e){android.util.Log.w("HyperNetControl","Native perform listener unavailable",e);}
+ }
+ CompoundButton switchRow(LinearLayout parent,String label){
   LinearLayout r=row(parent);TextView name=text(label,16,fg);r.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-  Toggle t=new Toggle(this);t.setContentDescription(label);t.setEnabled(false);r.addView(t,new LinearLayout.LayoutParams(dp(52),dp(40)));r.setOnClickListener(v->{if(t.isEnabled())t.toggle();});return t;
+  CompoundButton t=newSwitch();t.setContentDescription(label);t.setEnabled(false);
+  r.addView(t,new LinearLayout.LayoutParams(-2,-2));
+  r.setOnClickListener(v->{if(t.isEnabled())t.performClick();});return t;
  }
  TextView valueRow(LinearLayout parent,String label){LinearLayout r=row(parent);r.addView(text(label,16,fg),new LinearLayout.LayoutParams(0,-2,1));TextView val=text("—",15,muted);r.addView(val);return val;}
- final class Toggle extends CompoundButton{
-  final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-  Toggle(Context c){super(c);setButtonDrawable((Drawable)null);setBackground(null);setClickable(true);setFocusable(true);setPadding(0,0,0,0);}
-  @Override protected void onDraw(Canvas canvas){
-   float w=dp(50),h=dp(28),x=(getWidth()-w)/2f,y=(getHeight()-h)/2f;
-   p.setColor(isChecked()?BLUE:off);p.setAlpha(isEnabled()?255:110);
-   canvas.drawRoundRect(x,y,x+w,y+h,h/2,h/2,p);
-   p.setColor(0xffffffff);p.setAlpha(isEnabled()?255:190);
-   float r=dp(11);canvas.drawCircle(isChecked()?x+w-h/2:x+h/2,y+h/2,r,p);
-   p.setAlpha(255);
-  }
-  @Override public CharSequence getAccessibilityClassName(){return "android.widget.Switch";}
-  @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo i){super.onInitializeAccessibilityNodeInfo(i);i.setClassName("android.widget.Switch");i.setCheckable(true);i.setChecked(isChecked());}
-  @Override public void setChecked(boolean checked){super.setChecked(checked);invalidate();}
-  @Override public void setEnabled(boolean enabled){super.setEnabled(enabled);invalidate();}
- }
  void showList(){
   generation++;base("应用联网",false);
   EditText search=new EditText(this);search.setSingleLine(true);search.setTextSize(15);search.setTextColor(fg);search.setHintTextColor(muted);search.setHint("搜索应用");search.setBackground(round(card,16));search.setPadding(dp(16),0,dp(16),0);
@@ -110,7 +135,7 @@ public final class Screen extends Activity {
     post(gen,()->{confirmed=m;if(seq==revision&&mask!=m){mask=m;render();}});
    }catch(Exception e){post(gen,()->{if(seq==revision){mask=confirmed;render();}Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_LONG).show();});}});
   };
-  wifi.setOnCheckedChangeListener(change);mobile.setOnCheckedChangeListener(change);init(gen);
+  bindSwitch(wifi,change);bindSwitch(mobile,change);init(gen);
  }
  void post(int gen,Runnable r){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&generation==gen)r.run();});}
  void render(){binding=true;boolean w=(mask&1)==0,m=(mask&2)==0;if(wifi.isChecked()!=w)wifi.setChecked(w);if(mobile.isChecked()!=m)mobile.setChecked(m);binding=false;}

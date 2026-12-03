@@ -11,9 +11,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build APK
-        run: bash build.sh
+        env:
+          HNC_SIGNING_KEY_B64: ${{ secrets.HNC_SIGNING_KEY_B64 }}
+          HNC_SIGNING_PASSWORD: ${{ secrets.HNC_SIGNING_PASSWORD }}
+        run: |
+          set -eu
+          if [ -n "$HNC_SIGNING_KEY_B64" ] && [ -n "$HNC_SIGNING_PASSWORD" ]; then
+            umask 077
+            export HNC_KEYSTORE="$RUNNER_TEMP/hnc.p12"
+            printf '%s' "$HNC_SIGNING_KEY_B64" | base64 -d > "$HNC_KEYSTORE"
+            trap 'rm -f "$HNC_KEYSTORE"' EXIT
+          fi
+          bash build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: HyperNetcontrol-test
-          path: build/HyperNetcontrol-test.apk
+          name: HyperNetcontrol-build
+          path: |
+            build/aligned.apk
+            build/apksigner.jar
+            build/HyperNetcontrol-test.apk
           if-no-files-found: error

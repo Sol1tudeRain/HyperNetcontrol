@@ -12,7 +12,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public final class Hook implements IXposedHookLoadPackage {
  static final String SC="com.miui.securitycenter", SETTINGS="com.android.settings", MOD="local.hypernet.control", P="com.miui.networkassistant.";
- static final String MIGRATE=MOD+".MIGRATE", DETAIL="miui.intent.action.NETWORKASSISTANT_APP_DETAIL";
+ static final String MIGRATE=MOD+".MIGRATE", DETAIL="miui.intent.action.NETWORKASSISTANT_APP_DETAIL", UNIVERSAL="miui.intent.action.NETWORKASSISTANT_UNIVERSAL_FRAGMENT_ACTIVITY", DETAIL_FRAGMENT=P+"ui.fragment.ShowAppDetailFragment", UNIVERSAL_CLASS=P+"ui.base.UniversalFragmentActivity";
  static final Uri URI=Uri.parse("content://local.hypernet.control.rules");
  static final ExecutorService WORK=Executors.newSingleThreadExecutor();
  static ClassLoader loader;static volatile boolean guarded,registered;
@@ -37,11 +37,13 @@ public final class Hook implements IXposedHookLoadPackage {
   if(i==null)return null;
   ComponentName cn=i.getComponent();String pkg=cn!=null?cn.getPackageName():i.getPackage(),cl=cn==null?"":cn.getClassName(),act=i.getAction();
   if(pkg!=null&&!SC.equals(pkg))return null;
-  boolean detail=DETAIL.equals(act)||cl.equals(P+"ui.activity.AppDetailActivity")||cl.equals(P+"ui.activity.ShowAppDetailActivity");
+  boolean universal=UNIVERSAL.equals(act)||UNIVERSAL_CLASS.equals(cl);
+  boolean detail=DETAIL.equals(act)||cl.equals(P+"ui.activity.AppDetailActivity")||cl.equals(P+"ui.activity.ShowAppDetailActivity")
+    ||universal&&DETAIL_FRAGMENT.equals(i.getStringExtra("fragment_name"));
   boolean list="miui.intent.action.NETWORKASSISTANT_FIREWALL".equals(act)||"miui.intent.action.SET_FIREWALL".equals(act)||cl.equals(P+"ui.activity.FirewallActivity");
-  if(!detail&&!list)return null;
+  if(!detail&&!list){if(universal)log("universal unhandled fragment="+i.getStringExtra("fragment_name"));return null;}
   if(detail){
-   String p=target(c,i.getExtras(),0);
+   String p=target(c,i.getBundleExtra("fragment_arg"),0);if(p==null)p=target(c,i.getExtras(),0);
    if(p==null&&i.getData()!=null&&"package".equals(i.getData().getScheme()))p=i.getData().getSchemeSpecificPart();
    if(p==null){log("detail target missing: "+act+" "+cl+" keys="+(i.getExtras()==null?"none":i.getExtras().keySet()));return null;}
    log("redirect detail "+p);return new Intent().setClassName(MOD,MOD+".Screen").putExtra("target",p);
@@ -58,11 +60,25 @@ public final class Hook implements IXposedHookLoadPackage {
   }catch(Throwable t){XposedBridge.log(t);}}};
   XposedBridge.hookAllMethods(Instrumentation.class,"execStartActivity",routeHook);
   XposedBridge.hookAllMethods(Instrumentation.class,"execStartActivityAsCaller",routeHook);
+  XposedBridge.hookAllMethods(Instrumentation.class,"execStartActivities",new XC_MethodHook(){@Override protected void beforeHookedMethod(MethodHookParam p){try{
+   Context c=null;for(Object a:p.args)if(a instanceof Context){c=(Context)a;break;}if(c==null)c=context();if(c==null)return;
+   for(int j=0;j<p.args.length;j++)if(p.args[j] instanceof Intent[]){Intent[] intents=((Intent[])p.args[j]).clone();for(int n=0;n<intents.length;n++){Intent r=route(c,intents[n]);if(r!=null){r.setFlags(intents[n].getFlags()&(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));intents[n]=r;}}p.args[j]=intents;}
+  }catch(Throwable t){XposedBridge.log(t);}}});
+ 
   log("settings/activity routing installed");
  }
  @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam l)throws Throwable{
   if(SETTINGS.equals(l.packageName)){installRouting();return;}
   if(!SC.equals(l.packageName))return;loader=l.classLoader;installRouting();
+  XposedBridge.hookAllMethods(Instrumentation.class,"callActivityOnCreate",new XC_MethodHook(){
+   @Override protected void afterHookedMethod(MethodHookParam p){try{
+    if(p.hasThrowable()||p.args.length==0||!(p.args[0] instanceof Activity))return;
+    Activity a=(Activity)p.args[0];if(a.isFinishing())return;
+    Intent original=new Intent(a.getIntent()).setComponent(a.getComponentName());
+    Intent r=route(a,original);if(r==null)return;
+    a.startActivity(r);a.finish();a.overridePendingTransition(0,0);log("receiver-side redirect "+a.getClass().getName());
+   }catch(Throwable t){XposedBridge.log(t);}}
+  });
   try{
    Class<?> sm=Class.forName("miui.security.SecurityManager",false,loader);
    XposedHelpers.findAndHookMethod(sm,"setMiuiFirewallRule",String.class,int.class,int.class,int.class,new XC_MethodHook(){
