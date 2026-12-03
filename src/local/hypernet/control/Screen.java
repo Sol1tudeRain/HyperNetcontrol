@@ -3,10 +3,14 @@ import android.app.*;
 import android.app.usage.*;
 import android.content.*;
 import android.content.pm.*;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.*;
 import android.net.ConnectivityManager;
 import android.os.*;
 import android.text.*;
 import android.view.*;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
 import java.io.IOException;
 import java.util.*;
@@ -14,64 +18,109 @@ import java.util.concurrent.*;
 
 public final class Screen extends Activity {
  static final ExecutorService WORK=Executors.newSingleThreadExecutor();
- String target;int generation;boolean binding;int mask;ApplicationInfo app;
- LinearLayout body;TextView status,traffic;Switch wifi,mobile;
+ static final int BLUE=0xff0d84ff;
+ String target;int generation;boolean binding,ready,night;int mask,confirmed,revision;ApplicationInfo app;
+ int bg,card,fg,muted,line,off;
+ LinearLayout body;TextView wlanUsage,mobileUsage;Toggle wifi,mobile;
  @Override public void onCreate(Bundle state){
-  int night=getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-  setTheme(night==android.content.res.Configuration.UI_MODE_NIGHT_YES?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
-  super.onCreate(state);target=getIntent().getStringExtra("target");if(target==null)showList();else showDetail(target);
+  night=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+  setTheme(night?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
+  super.onCreate(state);
+  bg=night?0xff101010:0xfff5f5f5;card=night?0xff1c1c1e:0xffffffff;fg=night?0xfff4f4f4:0xff161616;muted=night?0xff99999f:0xff808087;line=night?0xff303034:0xffeeeeef;off=night?0xff454548:0xffd9d9dd;
+  getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
+  getWindow().getDecorView().setSystemUiVisibility(night?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+  target=getIntent().getStringExtra("target");if(target==null)showList();else showDetail(target);
  }
- int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
- TextView text(String s,int sp){TextView v=new TextView(this);v.setText(s);v.setTextSize(sp);v.setPadding(dp(20),dp(12),dp(20),dp(12));return v;}
+ int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
+ GradientDrawable round(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+ TextView text(String s,int sp,int color){TextView v=new TextView(this);v.setText(s);v.setTextSize(sp);v.setTextColor(color);v.setIncludeFontPadding(false);return v;}
  LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+ void ripple(View v){v.setBackground(new RippleDrawable(ColorStateList.valueOf(night?0x20ffffff:0x10000000),null,round(0xffffffff,12)));}
  void base(String title,boolean scrolling){
-  body=column();LinearLayout root=column();LinearLayout bar=new LinearLayout(this);
-  TextView back=text("‹",28);back.setContentDescription("返回");back.setOnClickListener(v->finish());bar.addView(back);TextView heading=text(title,22);bar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));root.addView(bar);
-  if(scrolling){ScrollView s=new ScrollView(this);s.setFillViewport(true);s.addView(body);root.addView(s,new LinearLayout.LayoutParams(-1,0,1));}else root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+  body=column();body.setPadding(dp(16),0,dp(16),dp(24));
+  LinearLayout root=column();root.setBackgroundColor(bg);
+  LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(dp(8),0,dp(16),0);
+  View back=new View(this){final Paint p=new Paint(3);@Override protected void onDraw(Canvas c){p.setColor(fg);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);float x=getWidth()/2f,y=getHeight()/2f;Path path=new Path();path.moveTo(x+dp(4),y-dp(8));path.lineTo(x-dp(4),y);path.lineTo(x+dp(4),y+dp(8));c.drawPath(path,p);}};
+  back.setContentDescription("返回");back.setOnClickListener(v->finish());ripple(back);bar.addView(back,new LinearLayout.LayoutParams(dp(40),dp(48)));
+  TextView heading=text(title,20,fg);heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);bar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));root.addView(bar,new LinearLayout.LayoutParams(-1,dp(56)));
+  if(scrolling){ScrollView s=new ScrollView(this);s.setFillViewport(true);s.setVerticalScrollBarEnabled(false);s.addView(body);root.addView(s,new LinearLayout.LayoutParams(-1,0,1));}else root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
   setContentView(root);
  }
- void button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setOnClickListener(v->action.run());body.addView(b,new LinearLayout.LayoutParams(-1,-2));}
+ void section(String s){TextView v=text(s,14,muted);v.setPadding(dp(14),dp(22),dp(14),dp(10));body.addView(v);}
+ LinearLayout group(){LinearLayout v=column();v.setBackground(round(card,18));v.setClipToOutline(true);body.addView(v,new LinearLayout.LayoutParams(-1,-2));return v;}
+ void divider(LinearLayout parent){View d=new View(this);d.setBackgroundColor(line);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(1));p.setMargins(dp(18),0,dp(18),0);parent.addView(d,p);}
+ LinearLayout row(LinearLayout parent){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);r.setPadding(dp(18),0,dp(18),0);parent.addView(r,new LinearLayout.LayoutParams(-1,dp(64)));return r;}
+ Toggle switchRow(LinearLayout parent,String label){
+  LinearLayout r=row(parent);TextView name=text(label,16,fg);r.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+  Toggle t=new Toggle(this);t.setContentDescription(label);t.setEnabled(false);r.addView(t,new LinearLayout.LayoutParams(dp(52),dp(40)));r.setOnClickListener(v->{if(t.isEnabled())t.toggle();});return t;
+ }
+ TextView valueRow(LinearLayout parent,String label){LinearLayout r=row(parent);r.addView(text(label,16,fg),new LinearLayout.LayoutParams(0,-2,1));TextView val=text("—",15,muted);r.addView(val);return val;}
+ final class Toggle extends CompoundButton{
+  final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+  Toggle(Context c){super(c);setButtonDrawable((Drawable)null);setBackground(null);setClickable(true);setFocusable(true);setPadding(0,0,0,0);}
+  @Override protected void onDraw(Canvas canvas){
+   float w=dp(50),h=dp(28),x=(getWidth()-w)/2f,y=(getHeight()-h)/2f;
+   p.setColor(isChecked()?BLUE:off);p.setAlpha(isEnabled()?255:110);
+   canvas.drawRoundRect(x,y,x+w,y+h,h/2,h/2,p);
+   p.setColor(0xffffffff);p.setAlpha(isEnabled()?255:190);
+   float r=dp(11);canvas.drawCircle(isChecked()?x+w-h/2:x+h/2,y+h/2,r,p);
+   p.setAlpha(255);
+  }
+  @Override public CharSequence getAccessibilityClassName(){return "android.widget.Switch";}
+  @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo i){super.onInitializeAccessibilityNodeInfo(i);i.setClassName("android.widget.Switch");i.setCheckable(true);i.setChecked(isChecked());}
+  @Override public void setChecked(boolean checked){super.setChecked(checked);invalidate();}
+  @Override public void setEnabled(boolean enabled){super.setEnabled(enabled);invalidate();}
+ }
  void showList(){
   generation++;base("应用联网",false);
-  button("授权 Root 与流量统计",()->{Toast.makeText(this,"正在请求授权",Toast.LENGTH_SHORT).show();WORK.execute(()->{String msg;try{rootSetup();msg="授权完成";}catch(Exception e){msg=e.toString();}final String m=msg;runOnUiThread(()->Toast.makeText(this,m,Toast.LENGTH_LONG).show());});});
-  EditText search=new EditText(this);search.setSingleLine(true);search.setHint("搜索应用");search.setPadding(dp(20),dp(8),dp(20),dp(8));body.addView(search);
-  ListView list=new ListView(this);body.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+  EditText search=new EditText(this);search.setSingleLine(true);search.setTextSize(15);search.setTextColor(fg);search.setHintTextColor(muted);search.setHint("搜索应用");search.setBackground(round(card,16));search.setPadding(dp(16),0,dp(16),0);
+  LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,dp(48));sp.setMargins(0,dp(8),0,dp(14));body.addView(search,sp);
+  ListView list=new ListView(this);list.setDivider(null);list.setBackground(round(card,18));list.setClipToOutline(true);list.setVerticalScrollBarEnabled(false);body.addView(list,new LinearLayout.LayoutParams(-1,0,1));
   List<ApplicationInfo> all=new ArrayList<>(getPackageManager().getInstalledApplications(0));all.sort(Comparator.comparing(a->a.loadLabel(getPackageManager()).toString(),String.CASE_INSENSITIVE_ORDER));
-  List<ApplicationInfo> shown=new ArrayList<>();ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<>());list.setAdapter(adapter);
-  Runnable refresh=()->{shown.clear();adapter.clear();String q=search.getText().toString().toLowerCase(Locale.ROOT);
-   for(ApplicationInfo a:all){String label=a.loadLabel(getPackageManager()).toString();if((label+" "+a.packageName).toLowerCase(Locale.ROOT).contains(q)){shown.add(a);adapter.add(label+"\n"+a.packageName);}}adapter.notifyDataSetChanged();};
+  List<ApplicationInfo> shown=new ArrayList<>();
+  BaseAdapter adapter=new BaseAdapter(){public int getCount(){return shown.size();}public Object getItem(int i){return shown.get(i);}public long getItemId(int i){return i;}
+   public View getView(int i,View convert,android.view.ViewGroup parent){
+    ApplicationInfo a=shown.get(i);LinearLayout r=new LinearLayout(Screen.this);r.setGravity(Gravity.CENTER_VERTICAL);r.setPadding(dp(16),dp(12),dp(16),dp(12));r.setMinimumHeight(dp(64));
+    ImageView image=new ImageView(Screen.this);image.setImageDrawable(a.loadIcon(getPackageManager()));r.addView(image,new LinearLayout.LayoutParams(dp(40),dp(40)));
+    TextView label=text(a.loadLabel(getPackageManager()).toString(),16,fg);label.setPadding(dp(14),0,dp(12),0);label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);r.addView(label,new LinearLayout.LayoutParams(0,-2,1));r.addView(text("›",22,muted));return r;
+   }};list.setAdapter(adapter);
+  Runnable refresh=()->{shown.clear();String q=search.getText().toString().toLowerCase(Locale.ROOT);for(ApplicationInfo a:all){String label=a.loadLabel(getPackageManager()).toString();if((label+" "+a.packageName).toLowerCase(Locale.ROOT).contains(q))shown.add(a);}adapter.notifyDataSetChanged();};
   search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int b,int c){refresh.run();}public void afterTextChanged(Editable e){}});
   list.setOnItemClickListener((p,v,pos,id)->startActivity(new Intent(this,Screen.class).putExtra("target",shown.get(pos).packageName)));refresh.run();
  }
- void rootSetup()throws Exception{
+  void rootSetup()throws Exception{
   if(!"0".equals(Rules.root("id -u").trim()))throw new IOException("未获得 Root");
   Rules.root("cmd appops set local.hypernet.control GET_USAGE_STATS allow");
  }
+
  void showDetail(String pkg){
   int gen=++generation;base("网络使用情况",true);
-  try{app=getPackageManager().getApplicationInfo(pkg,0);}catch(Exception e){body.addView(text("无法识别应用："+pkg,16));return;}
-  LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(20),dp(12),dp(20),dp(12));
-  ImageView icon=new ImageView(this);icon.setImageDrawable(app.loadIcon(getPackageManager()));header.addView(icon,new LinearLayout.LayoutParams(dp(48),dp(48)));header.addView(text(app.loadLabel(getPackageManager()).toString(),20));body.addView(header);
-  wifi=new Switch(this);mobile=new Switch(this);wifi.setText("WLAN");mobile.setText("移动数据");
-  for(Switch s:new Switch[]{wifi,mobile}){s.setPadding(dp(20),dp(18),dp(20),dp(18));s.setTextSize(16);s.setEnabled(false);body.addView(s,new LinearLayout.LayoutParams(-1,-2));}
-  status=text("尚未接管",14);body.addView(status);
-  traffic=text("本月流量\nWLAN：读取中\n移动数据：读取中",16);body.addView(traffic);
-  button("授权 / 重试接管",()->init(gen));
-  CompoundButton.OnCheckedChangeListener change=(v,on)->{if(binding)return;int bit=v==wifi?1:2,desired=on?mask&~bit:mask|bit;wifi.setEnabled(false);mobile.setEnabled(false);
-   WORK.execute(()->{try{if(!Rules.owns(this,pkg,app.uid))throw new IOException("未接管");int m=Rules.update(this,pkg,app.uid,desired);post(gen,()->{mask=m;render();status.setText("由 HyperNetControl 管理");});}catch(Exception e){post(gen,()->{render();status.setText("操作失败："+e.getMessage());});}});};
-  wifi.setOnCheckedChangeListener(change);mobile.setOnCheckedChangeListener(change);
-  init(gen);
+  try{app=getPackageManager().getApplicationInfo(pkg,0);}catch(Exception e){Toast.makeText(this,"无法识别应用",Toast.LENGTH_SHORT).show();return;}
+  LinearLayout header=column();header.setGravity(Gravity.CENTER_HORIZONTAL);header.setPadding(0,dp(24),0,dp(12));
+  ImageView icon=new ImageView(this);icon.setImageDrawable(app.loadIcon(getPackageManager()));header.addView(icon,new LinearLayout.LayoutParams(dp(64),dp(64)));
+  TextView label=text(app.loadLabel(getPackageManager()).toString(),20,fg);label.setTypeface(Typeface.DEFAULT,Typeface.BOLD);label.setGravity(Gravity.CENTER);label.setPadding(0,dp(12),0,0);header.addView(label);body.addView(header);
+  section("联网控制");LinearLayout controls=group();wifi=switchRow(controls,"WLAN");divider(controls);mobile=switchRow(controls,"移动数据");
+  section("本月流量使用情况");LinearLayout usage=group();wlanUsage=valueRow(usage,"WLAN");divider(usage);mobileUsage=valueRow(usage,"移动数据");
+  if(Rules.owns(this,pkg,app.uid)) {mask=Rules.prefs(this).getInt(Rules.key(pkg,app.uid),0);confirmed=mask;render();}
+  CompoundButton.OnCheckedChangeListener change=(v,on)->{
+   if(binding||!ready)return;int bit=v==wifi?1:2;int desired=on?mask&~bit:mask|bit;
+   if(desired==mask)return;mask=desired;int seq=++revision;
+   // Optimistic UI: do not disable, rebuild or redraw either row on success.
+   WORK.execute(()->{try{if(!Rules.owns(this,pkg,app.uid))throw new IOException("未接管");int m=Rules.update(this,pkg,app.uid,desired);
+    post(gen,()->{confirmed=m;if(seq==revision&&mask!=m){mask=m;render();}});
+   }catch(Exception e){post(gen,()->{if(seq==revision){mask=confirmed;render();}Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_LONG).show();});}});
+  };
+  wifi.setOnCheckedChangeListener(change);mobile.setOnCheckedChangeListener(change);init(gen);
  }
  void post(int gen,Runnable r){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&generation==gen)r.run();});}
- void render(){binding=true;wifi.setChecked((mask&1)==0);mobile.setChecked((mask&2)==0);binding=false;wifi.setEnabled(true);mobile.setEnabled(true);}
+ void render(){binding=true;boolean w=(mask&1)==0,m=(mask&2)==0;if(wifi.isChecked()!=w)wifi.setChecked(w);if(mobile.isChecked()!=m)mobile.setChecked(m);binding=false;}
  void init(int gen){
-  wifi.setEnabled(false);mobile.setEnabled(false);status.setText("正在检查权限与接管状态…");
   final ApplicationInfo a=app;
   WORK.execute(()->{
    try{
     if(!Rules.eligible(this,a.packageName,a.uid))throw new IOException("系统或共享 UID 暂不支持");
     rootSetup();
-    String token=Rules.request(a.packageName,a.uid);
+        String token=Rules.request(a.packageName,a.uid);
     try{
      Intent i=new Intent("local.hypernet.control.MIGRATE").setPackage("com.miui.securitycenter").putExtra("pkg",a.packageName).putExtra("uid",a.uid).putExtra("token",token);
      sendBroadcast(i);
@@ -86,16 +135,18 @@ public final class Screen extends Activity {
      synchronized(Rules.REQUESTS){if(r==null||!r.done)throw new IOException("手机管家接管桥未响应，请打开一次手机管家后重试");if(r.error!=null)throw new IOException(r.error);}
     }finally{Rules.forget(token);}
     int m=Rules.update(this,a.packageName,a.uid,-1);
-    post(gen,()->{mask=m;render();status.setText("由 HyperNetControl 管理");});
-   }catch(Exception e){post(gen,()->status.setText("未接管："+e.getMessage()));}
+
+    post(gen,()->{confirmed=mask=m;render();ready=true;wifi.setEnabled(true);mobile.setEnabled(true);});
+   }catch(Exception e){post(gen,()->Toast.makeText(this,"无法启用联网控制："+e.getMessage(),Toast.LENGTH_LONG).show());}
    Calendar cal=Calendar.getInstance();cal.set(Calendar.DAY_OF_MONTH,1);cal.set(Calendar.HOUR_OF_DAY,0);cal.set(Calendar.MINUTE,0);cal.set(Calendar.SECOND,0);cal.set(Calendar.MILLISECOND,0);
    String w=stats(a.uid,ConnectivityManager.TYPE_WIFI,cal.getTimeInMillis()),m=stats(a.uid,ConnectivityManager.TYPE_MOBILE,cal.getTimeInMillis());
-   post(gen,()->traffic.setText("本月流量\nWLAN："+w+"\n移动数据："+m));
+   post(gen,()->{wlanUsage.setText(w);mobileUsage.setText(m);});
   });
  }
- String stats(int uid,int type,long start){try{
+  String stats(int uid,int type,long start){try{
   NetworkStatsManager n=getSystemService(NetworkStatsManager.class);long total=0;android.app.usage.NetworkStats s=n.queryDetailsForUid(type,null,start,System.currentTimeMillis(),uid);
   try{android.app.usage.NetworkStats.Bucket b=new android.app.usage.NetworkStats.Bucket();while(s.hasNextBucket())if(s.getNextBucket(b))total+=b.getRxBytes()+b.getTxBytes();}finally{s.close();}
   return android.text.format.Formatter.formatFileSize(this,total);
  }catch(Throwable t){return "暂不可读取";}}
 }
+
