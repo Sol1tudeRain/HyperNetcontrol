@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.hypernet.control" android:versionCode="20" android:versionName="2.0-test">
+<uses-sdk android:minSdkVersion="29" android:targetSdkVersion="32"/>
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+<application android:label="HyperNetControl" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:directBootAware="true">
+<meta-data android:name="xposedmodule" android:value="true"/>
+<meta-data android:name="xposeddescription" android:value="HyperOS 应用联网替换"/>
+<meta-data android:name="xposedminversion" android:value="82"/>
+<meta-data android:name="xposedscope" android:value="com.miui.securitycenter"/>
+<provider android:name=".Rules" android:authorities="local.hypernet.control.rules" android:exported="true" android:permission="android.permission.NETWORK_SETTINGS"/>
+<receiver android:name=".Boot" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/><action android:name="android.intent.action.UID_REMOVED"/></intent-filter></receiver>
+</application></manifest>
