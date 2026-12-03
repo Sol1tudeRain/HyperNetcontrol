@@ -24,14 +24,32 @@ public final class Hook implements IXposedHookLoadPackage {
   try{c.getPackageManager().getApplicationInfo(MOD,0);ApplicationInfo a=c.getPackageManager().getApplicationInfo(p,0);return a.uid==uid&&eligible(c,a);}catch(Exception e){return false;}
  }
  static boolean eligible(Context c,ApplicationInfo a){if(a==null||a.uid<10000||a.uid>19999||SC.equals(a.packageName)||MOD.equals(a.packageName))return false;String[] x=c.getPackageManager().getPackagesForUid(a.uid);return x!=null&&x.length==1&&a.packageName.equals(x[0]);}
- static String target(Context c,Bundle b,int depth){
-  if(b==null||depth>3)return null;
-  for(String k:new String[]{"port.target.package","miui.intent.extra.PACKAGE_NAME","android.intent.extra.PACKAGE_NAME","package_name","package_name_arg","packageName","pkg","package",":settings:fragment_args_key"}){
-   Object o=b.get(k);String p=o instanceof String?(String)o:o instanceof ApplicationInfo?((ApplicationInfo)o).packageName:null;
-   if(p!=null&&!SC.equals(p)&&!SETTINGS.equals(p)&&!MOD.equals(p))try{c.getPackageManager().getApplicationInfo(p,0);return p;}catch(Exception ignored){}
+ // MIUI PackageUtil formats cloned/profile apps as package&#UID or package&@UID.
+ static final class Target {
+  final String pkg;final int uid;
+  Target(String p,int u){pkg=p;uid=u;}
+ }
+ static Target parseTarget(Context c,Object raw){
+  if(raw instanceof ApplicationInfo){ApplicationInfo a=(ApplicationInfo)raw;return new Target(a.packageName,a.uid);}
+  if(!(raw instanceof String))return null;
+  String value=(String)raw;
+  java.util.regex.Matcher m=java.util.regex.Pattern.compile("^([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*)(?:&[#@]([0-9]+))?$").matcher(value);
+  if(!m.matches())return null;
+  String pkg=m.group(1);int uid=-1;
+  if(m.group(2)!=null){try{uid=Integer.parseInt(m.group(2));if(uid<=0)return null;}catch(NumberFormatException e){return null;}}
+  else try{uid=c.getPackageManager().getApplicationInfo(pkg,0).uid;}catch(Exception e){return null;}
+  return new Target(pkg,uid);
+ }
+ static Target target(Context c,Bundle b,int depth){
+  if(b==null||depth>4)return null;
+  for(String k:new String[]{"package_name","port.target.package","miui.intent.extra.PACKAGE_NAME","android.intent.extra.PACKAGE_NAME","package_name_arg","packageName","pkg","package",":settings:fragment_args_key"}){
+   Target t=parseTarget(c,b.get(k));if(t!=null)return t;
   }
-  for(String k:b.keySet()){Object o=b.get(k);if(o instanceof Bundle){String p=target(c,(Bundle)o,depth+1);if(p!=null)return p;}if(o instanceof ApplicationInfo)return ((ApplicationInfo)o).packageName;}
+  for(String k:b.keySet()){Object o=b.get(k);if(o instanceof Bundle){Target t=target(c,(Bundle)o,depth+1);if(t!=null)return t;}if(o instanceof ApplicationInfo)return parseTarget(c,o);}
   return null;
+ }
+ static Intent detailIntent(Target t){
+  return new Intent().setClassName(MOD,MOD+".Screen").putExtra("target",t.pkg).putExtra("target_uid",t.uid);
  }
  static Intent route(Context c,Intent i){
   if(i==null)return null;
@@ -43,10 +61,10 @@ public final class Hook implements IXposedHookLoadPackage {
   boolean list="miui.intent.action.NETWORKASSISTANT_FIREWALL".equals(act)||"miui.intent.action.SET_FIREWALL".equals(act)||cl.equals(P+"ui.activity.FirewallActivity");
   if(!detail&&!list){if(universal)log("universal unhandled fragment="+i.getStringExtra("fragment_name"));return null;}
   if(detail){
-   String p=target(c,i.getBundleExtra("fragment_arg"),0);if(p==null)p=target(c,i.getExtras(),0);
-   if(p==null&&i.getData()!=null&&"package".equals(i.getData().getScheme()))p=i.getData().getSchemeSpecificPart();
-   if(p==null){log("detail target missing: "+act+" "+cl+" keys="+(i.getExtras()==null?"none":i.getExtras().keySet()));return null;}
-   log("redirect detail "+p);return new Intent().setClassName(MOD,MOD+".Screen").putExtra("target",p);
+   Target p=target(c,i.getBundleExtra("fragment_arg"),0);if(p==null)p=target(c,i.getExtras(),0);
+   if(p==null&&i.getData()!=null&&"package".equals(i.getData().getScheme()))p=parseTarget(c,i.getData().getSchemeSpecificPart());
+   if(p==null){log("detail target missing: "+act+" "+cl+" keys="+(i.getExtras()==null?"none":i.getExtras().keySet())+" package_name="+(i.getExtras()==null?"none":String.valueOf(i.getExtras().get("package_name"))));return null;}
+   log("redirect detail "+p.pkg+" uid="+p.uid);return detailIntent(p);
   }
   log("redirect firewall list");return new Intent().setClassName(MOD,MOD+".Screen");
  }
@@ -70,6 +88,17 @@ public final class Hook implements IXposedHookLoadPackage {
  @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam l)throws Throwable{
   if(SETTINGS.equals(l.packageName)){installRouting();return;}
   if(!SC.equals(l.packageName))return;loader=l.classLoader;installRouting();
+  // Direct native detail launch methods identified in the installed SecurityCenter DEX.
+  try{
+   Class<?> f=Class.forName(DETAIL_FRAGMENT,false,loader);
+   XC_MethodHook h=new XC_MethodHook(){@Override protected void beforeHookedMethod(MethodHookParam p){try{
+    Activity activity=(Activity)p.args[0];Target t=parseTarget(activity,p.args[1]);if(t==null)return;
+    activity.startActivity(detailIntent(t));p.setResult(null);log("native detail redirect "+t.pkg+" uid="+t.uid);
+   }catch(Throwable e){XposedBridge.log(e);}}};
+   XposedHelpers.findAndHookMethod(f,"startAppDetailFragment",Activity.class,String.class,h);
+   XposedHelpers.findAndHookMethod(f,"startAppDetailFragment",Activity.class,String.class,int.class,int.class,h);
+  }catch(Throwable e){XposedBridge.log(e);}
+
   XposedBridge.hookAllMethods(Instrumentation.class,"callActivityOnCreate",new XC_MethodHook(){
    @Override protected void afterHookedMethod(MethodHookParam p){try{
     if(p.hasThrowable()||p.args.length==0||!(p.args[0] instanceof Activity))return;
@@ -96,7 +125,7 @@ public final class Hook implements IXposedHookLoadPackage {
   }catch(Throwable t){XposedBridge.log(t);}
   if(!guarded)return;
   XposedHelpers.findAndHookMethod(Application.class,"attach",Context.class,new XC_MethodHook(){@Override protected void afterHookedMethod(MethodHookParam p){try{
-   if(registered)return;Context c=(Context)p.thisObject;
+   if(registered||!SC.equals(Application.getProcessName()))return;Context c=(Context)p.thisObject;
    BroadcastReceiver receiver=new BroadcastReceiver(){@Override public void onReceive(Context ctx,Intent i){
     if(!MIGRATE.equals(i.getAction()))return;String pkg=i.getStringExtra("pkg"),token=i.getStringExtra("token");int uid=i.getIntExtra("uid",-1);
     if(pkg==null||token==null)return;PendingResult pr=goAsync();

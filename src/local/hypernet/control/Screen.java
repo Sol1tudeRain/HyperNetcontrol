@@ -18,6 +18,7 @@ import java.util.concurrent.*;
 
 public final class Screen extends Activity {
  static final ExecutorService WORK=Executors.newSingleThreadExecutor();
+ static final Set<String> VERIFIED=new HashSet<>(); // accessed only by WORK
  static final int BLUE=0xff0d84ff;
  String target;int generation;boolean binding,ready,night;int mask,confirmed,revision;ApplicationInfo app;
  int bg,card,fg,muted,line,off;
@@ -120,10 +121,16 @@ public final class Screen extends Activity {
 
  void showDetail(String pkg){
   int gen=++generation;base("网络使用情况",true);
-  try{app=getPackageManager().getApplicationInfo(pkg,0);}catch(Exception e){Toast.makeText(this,"无法识别应用",Toast.LENGTH_SHORT).show();return;}
+  try{app=getPackageManager().getApplicationInfo(pkg,0);}catch(Exception e){TextView info=text("当前用户中没有此应用，暂不支持独立管理。",16,muted);info.setPadding(dp(16),dp(24),dp(16),0);body.addView(info);return;}
   LinearLayout header=column();header.setGravity(Gravity.CENTER_HORIZONTAL);header.setPadding(0,dp(24),0,dp(12));
   ImageView icon=new ImageView(this);icon.setImageDrawable(app.loadIcon(getPackageManager()));header.addView(icon,new LinearLayout.LayoutParams(dp(64),dp(64)));
   TextView label=text(app.loadLabel(getPackageManager()).toString(),20,fg);label.setTypeface(Typeface.DEFAULT,Typeface.BOLD);label.setGravity(Gravity.CENTER);label.setPadding(0,dp(12),0,0);header.addView(label);body.addView(header);
+  int requestedUid=getIntent().getIntExtra("target_uid",-1);
+  if(requestedUid!=-1&&requestedUid!=app.uid||!Rules.eligible(this,pkg,app.uid)){
+   section("联网控制");LinearLayout unsupported=group();
+   TextView info=text(requestedUid!=-1&&requestedUid!=app.uid?"应用分身或其他用户暂不支持独立联网控制。":"此应用使用系统或共享 UID，暂不支持独立联网控制。",16,muted);
+   info.setPadding(dp(18),dp(18),dp(18),dp(18));unsupported.addView(info);return;
+  }
   section("联网控制");LinearLayout controls=group();wifi=switchRow(controls,"WLAN");divider(controls);mobile=switchRow(controls,"移动数据");
   section("本月流量使用情况");LinearLayout usage=group();wlanUsage=valueRow(usage,"WLAN");divider(usage);mobileUsage=valueRow(usage,"移动数据");
   if(Rules.owns(this,pkg,app.uid)) {mask=Rules.prefs(this).getInt(Rules.key(pkg,app.uid),0);confirmed=mask;render();}
@@ -145,7 +152,9 @@ public final class Screen extends Activity {
    try{
     if(!Rules.eligible(this,a.packageName,a.uid))throw new IOException("系统或共享 UID 暂不支持");
     rootSetup();
-        String token=Rules.request(a.packageName,a.uid);
+    String key=Rules.key(a.packageName,a.uid);
+    if(!Rules.owns(this,a.packageName,a.uid)||!VERIFIED.contains(key)){
+    String token=Rules.request(a.packageName,a.uid);
     try{
      Intent i=new Intent("local.hypernet.control.MIGRATE").setPackage("com.miui.securitycenter").putExtra("pkg",a.packageName).putExtra("uid",a.uid).putExtra("token",token);
      sendBroadcast(i);
@@ -159,6 +168,8 @@ public final class Screen extends Activity {
      Rules.Request r=Rules.status(token);
      synchronized(Rules.REQUESTS){if(r==null||!r.done)throw new IOException("手机管家接管桥未响应，请打开一次手机管家后重试");if(r.error!=null)throw new IOException(r.error);}
     }finally{Rules.forget(token);}
+    VERIFIED.add(key);
+    }
     int m=Rules.update(this,a.packageName,a.uid,-1);
 
     post(gen,()->{confirmed=mask=m;render();ready=true;wifi.setEnabled(true);mobile.setEnabled(true);});
